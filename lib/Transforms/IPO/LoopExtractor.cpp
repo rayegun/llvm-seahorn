@@ -267,11 +267,10 @@ bool SeaLoopExtractor::runOnFunction(Function &F) {
   if (TLL->isLoopSimplifyForm()) {
     bool ShouldExtractLoop = false;
 
-    // Extract the loop if the entry block doesn't branch to the loop header.
-    Instruction *EntryTI = F.getEntryBlock().getTerminator();
-    if (!isa<BranchInst>(EntryTI) ||
-        !cast<BranchInst>(EntryTI)->isUnconditional() ||
-        EntryTI->getSuccessor(0) != TLL->getHeader()) {
+    // Extract the loop if the entry block doesn't branch unconditionally to the
+    // loop header.
+    auto *EntryTI = dyn_cast<UncondBrInst>(F.getEntryBlock().getTerminator());
+    if (!EntryTI || EntryTI->getSuccessor() != TLL->getHeader()) {
       ShouldExtractLoop = true;
     } else {
       // Check to see if any exits from the loop are more than just return
@@ -320,11 +319,14 @@ bool SeaLoopExtractor::extractLoop(Loop *L, LoopInfo &LI, DominatorTree &DT) {
   Function &Func = *L->getHeader()->getParent();
   AssumptionCache *AC = LookupAssumptionCache(Func);
   CodeExtractorAnalysisCache CEAC(Func);
-  CodeExtractor Extractor(DT, *L, false, nullptr, nullptr, AC);
-  SetVector<Value *> inputs, outputs;
-  auto *newFunction = Extractor.extractCodeRegion(CEAC, inputs, outputs);
-  if (newFunction) {
+  CodeExtractor Extractor(L->getBlocks(), &DT, false, nullptr, nullptr, AC);
+  if (Extractor.isEligible()) {
+    // Remove loop while blocks are still in the current function
     LI.erase(L);
+    SetVector<Value *> inputs, outputs;
+    Function *newFunction =
+        Extractor.extractCodeRegion(CEAC, inputs, outputs);
+    assert(newFunction && "CodeExtractor didn't extract eligible loop");
     --NumLoops;
     ++NumExtracted;
     replaceFnBodyWithND(newFunction, inputs, outputs);

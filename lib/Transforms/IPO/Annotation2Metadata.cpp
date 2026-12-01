@@ -99,7 +99,6 @@ ModulePass *llvm_seahorn::createSeaAnnotation2MetadataLegacyPass() {
 }
 
 // --- new pass manager wrapper ---
-#include "llvm_seahorn/Transforms/IPO.h"
 llvm::PreservedAnalyses
 llvm_seahorn::SeaAnnotation2MetadataPass::run(llvm::Module &M,
                                              llvm::ModuleAnalysisManager &) {
