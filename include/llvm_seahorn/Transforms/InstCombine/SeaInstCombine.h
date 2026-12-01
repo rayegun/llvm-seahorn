@@ -41,6 +41,7 @@ class SeaInstCombinePass : public PassInfoMixin<SeaInstCombinePass> {
   const bool AvoidDisequalities;
 
 public:
+  static char ID;
   static StringRef name() { return "SeaInstCombinePass"; }
 
   // Default ctor: reads the seaopt-instcombine-avoid-* CLI flags so the new-PM
