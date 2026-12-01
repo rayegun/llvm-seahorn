@@ -1160,33 +1160,14 @@ linearFunctionTestReplace(Loop *L, BasicBlock *ExitingBB,
   // Insert a new icmp_ne or icmp_eq instruction before the branch.
   CondBrInst *BI = cast<CondBrInst>(ExitingBB->getTerminator());
   ICmpInst::Predicate P;
-  if (L->contains(BI->getSuccessor(0))) {
-#if 0 /* SEAHORN REPLACE  */
+  if (L->contains(BI->getSuccessor(0)))
     P = ICmpInst::ICMP_NE;
-#else
-    P = ICmpInst::ICMP_NE;
-    if (auto *cmp = dyn_cast<ICmpInst>(BI->getCondition())) {
-      switch (cmp->getPredicate()) {
-      case ICmpInst::ICMP_SLT:
-      case ICmpInst::ICMP_ULT:
-        // -- preserve SLT/ULT predicate
-        P = cmp->getPredicate();
-        break;
-      default:
-        P = ICmpInst::ICMP_NE;
-      }
-    }
-#endif
-  } else
+  else
     P = ICmpInst::ICMP_EQ;
 
   LLVM_DEBUG(dbgs() << "INDVARS: Rewriting loop exit condition to:\n"
                     << "      LHS:" << *CmpIndVar << '\n'
-#if 0
                     << "       op:\t" << (P == ICmpInst::ICMP_NE ? "!=" : "==")
-#else
-                    << "       op:\t" << (P == ICmpInst::ICMP_EQ ? "==" : "<s")
-#endif
                     << "\n"
                     << "      RHS:\t" << *ExitCnt << "\n"
                     << "  was: " << *BI->getCondition() << "\n");
@@ -1242,13 +1223,114 @@ linearFunctionTestReplace(Loop *L, BasicBlock *ExitingBB,
       CmpIndVar = Builder.CreateTrunc(CmpIndVar, ExitCnt->getType(),
                                       "lftr.wideiv");
   }
+#if 1 /* SEAHORN */
+  if (P == ICmpInst::ICMP_NE && CmpIndVar->getType()->isIntegerTy() &&
+      CmpIndVar->getType() == ExitCnt->getType()) {
+    // Check syntactically (without relying on SCEV nowrap flags or ranges,
+    // which can propagate poison from unused/twin increments) that IncVar is
+    // IndVar + 1.
+    bool IsUnitAdd = false;
+    if (auto *BO = dyn_cast<BinaryOperator>(IncVar);
+        BO && BO->getOpcode() == Instruction::Add) {
+      Value *Other = BO->getOperand(0) == IndVar   ? BO->getOperand(1)
+                     : BO->getOperand(1) == IndVar ? BO->getOperand(0)
+                                                   : nullptr;
+      if (auto *C = dyn_cast_or_null<ConstantInt>(Other); C && C->isOne())
+        IsUnitAdd = true;
+    }
+
+    if (IsUnitAdd) {
+      if (auto *cmp = dyn_cast<ICmpInst>(BI->getCondition())) {
+        ICmpInst::Predicate OrigP = cmp->getPredicate();
+        Value *OrigLHS = cmp->getOperand(0);
+        Value *OrigRHS = cmp->getOperand(1);
+        if (OrigRHS == CmpIndVar) {
+          OrigP = cmp->getSwappedPredicate();
+          std::swap(OrigLHS, OrigRHS);
+        }
+
+        if (OrigP == ICmpInst::ICMP_SLT || OrigP == ICmpInst::ICMP_ULT) {
+          // Case 1: LFTR kept the exact same IV and pre/post-inc position as
+          // the original loop-invariant bound comparison on an exit that
+          // executes on every iteration. Every in-loop iteration satisfies
+          // CmpIndVar <P OrigRHS <=P MAX_P, so +1 cannot wrap before ExitCnt.
+          if (CmpIndVar == OrigLHS && L->isLoopInvariant(OrigRHS) &&
+              DT->dominates(ExitingBB, L->getLoopLatch())) {
+            P = OrigP;
+          } else if (CmpIndVar == (UsePostInc ? static_cast<Value *>(IncVar)
+                                              : static_cast<Value *>(IndVar)) &&
+                     isa<ZExtInst>(ExitCnt)) {
+            auto *ZExt = cast<ZExtInst>(ExitCnt);
+            if (ZExt->getSrcTy()->getIntegerBitWidth() <
+                ZExt->getDestTy()->getIntegerBitWidth()) {
+              // Case 2: Widened IV starting at 0 compared against zext(%lim) from
+              // a strictly narrower width (0 <= zext(%lim) <= MAX_S < 2^(w-1)).
+              // Pre-inc starts at 0 <=P zext(%lim) unconditionally; post-inc
+              // starts at 1 <=P zext(%lim) iff a dominating entry branch proves
+              // %lim != 0 (pure ConstantInt check, no SCEV).
+              BasicBlock *Preheader = L->getLoopPreheader();
+              auto *StartCI = Preheader ? dyn_cast<ConstantInt>(
+                                              IndVar->getIncomingValueForBlock(
+                                                  Preheader))
+                                        : nullptr;
+              if (StartCI && StartCI->isZero()) {
+                bool Guarded = !UsePostInc;
+                if (UsePostInc && Preheader) {
+                  Value *Lim = ZExt->getOperand(0);
+                  unsigned LimW = Lim->getType()->getIntegerBitWidth();
+                  APInt Zero = APInt::getZero(LimW);
+                  for (auto *N = DT->getNode(Preheader); N && N->getIDom();
+                       N = N->getIDom()) {
+                    BasicBlock *GBB = N->getIDom()->getBlock();
+                    auto *GBI = dyn_cast<CondBrInst>(GBB->getTerminator());
+                    if (!GBI || GBI->getSuccessor(0) == GBI->getSuccessor(1))
+                      continue;
+                    bool EdgeTaken = false;
+                    bool TrueEdge = false;
+                    if (DT->dominates(BasicBlockEdge(GBB, GBI->getSuccessor(0)),
+                                      Preheader)) {
+                      EdgeTaken = true;
+                      TrueEdge = true;
+                    } else if (DT->dominates(
+                                   BasicBlockEdge(GBB, GBI->getSuccessor(1)),
+                                   Preheader)) {
+                      EdgeTaken = true;
+                      TrueEdge = false;
+                    }
+                    if (!EdgeTaken)
+                      continue;
+                    auto *GCmp = dyn_cast<ICmpInst>(GBI->getCondition());
+                    if (!GCmp)
+                      continue;
+                    ICmpInst::Predicate GP =
+                        TrueEdge ? GCmp->getPredicate()
+                                 : GCmp->getInversePredicate();
+                    ConstantInt *GC = nullptr;
+                    if (GCmp->getOperand(0) == Lim) {
+                      GC = dyn_cast<ConstantInt>(GCmp->getOperand(1));
+                    } else if (GCmp->getOperand(1) == Lim) {
+                      GC = dyn_cast<ConstantInt>(GCmp->getOperand(0));
+                      GP = ICmpInst::getSwappedPredicate(GP);
+                    }
+                    if (GC && !ICmpInst::compare(Zero, GC->getValue(), GP)) {
+                      Guarded = true;
+                      break;
+                    }
+                  }
+                }
+                if (Guarded)
+                  P = OrigP;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+#endif
   LLVM_DEBUG(dbgs() << "INDVARS: Rewriting loop exit condition to:\n"
                     << "      LHS:" << *CmpIndVar << '\n'
-#if 0
-                    << "       op:\t" << (P == ICmpInst::ICMP_NE ? "!=" : "==")
-#else
-                    << "       op:\t" << (P == ICmpInst::ICMP_EQ ? "==" : "<s")
-#endif
+                    << "       op:\t" << CmpInst::getPredicateName(P)
                     << "\n"
                     << "      RHS:\t" << *ExitCnt << "\n"
                     << "ExitCount:\t" << *ExitCount << "\n"
