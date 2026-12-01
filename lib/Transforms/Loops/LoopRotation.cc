@@ -46,9 +46,29 @@ static cl::opt<bool> PrepareForLTOOption(
              "should be used for testing only."));
 
 #if 0 /* SEAHORN DISABLE */
-LoopRotatePass::LoopRotatePass(bool EnableHeaderDuplication, bool PrepareForLTO)
+LoopRotatePass::LoopRotatePass(bool EnableHeaderDuplication, bool PrepareForLTO,
+                               bool CheckExitCount)
     : EnableHeaderDuplication(EnableHeaderDuplication),
-      PrepareForLTO(PrepareForLTO) {}
+      PrepareForLTO(PrepareForLTO), CheckExitCount(CheckExitCount) {}
+
+void LoopRotatePass::printPipeline(
+    raw_ostream &OS, function_ref<StringRef(StringRef)> MapClassName2PassName) {
+  static_cast<PassInfoMixin<LoopRotatePass> *>(this)->printPipeline(
+      OS, MapClassName2PassName);
+  OS << "<";
+  if (!EnableHeaderDuplication)
+    OS << "no-";
+  OS << "header-duplication;";
+
+  if (!PrepareForLTO)
+    OS << "no-";
+  OS << "prepare-for-lto;";
+
+  if (!CheckExitCount)
+    OS << "no-";
+  OS << "check-exit-count";
+  OS << ">";
+}
 
 PreservedAnalyses LoopRotatePass::run(Loop &L, LoopAnalysisManager &AM,
                                       LoopStandardAnalysisResults &AR,
@@ -56,19 +76,22 @@ PreservedAnalyses LoopRotatePass::run(Loop &L, LoopAnalysisManager &AM,
   // Vectorization requires loop-rotation. Use default threshold for loops the
   // user explicitly marked for vectorization, even when header duplication is
   // disabled.
-  int Threshold = EnableHeaderDuplication ||
-                          hasVectorizeTransformation(&L) == TM_ForcedByUser
+  int Threshold = EnableHeaderDuplication &&
+                          (!L.getHeader()->getParent()->hasMinSize() ||
+                           EnableLoopHeaderDuplicationAtMinSize ||
+                           hasVectorizeTransformation(&L) == TM_ForcedByUser)
                       ? DefaultRotationThreshold
                       : 0;
-  const DataLayout &DL = L.getHeader()->getModule()->getDataLayout();
+  const DataLayout &DL = L.getHeader()->getDataLayout();
   const SimplifyQuery SQ = getBestSimplifyQuery(AR, DL);
 
   std::optional<MemorySSAUpdater> MSSAU;
   if (AR.MSSA)
     MSSAU = MemorySSAUpdater(AR.MSSA);
-  bool Changed = LoopRotation(&L, &AR.LI, &AR.TTI, &AR.AC, &AR.DT, &AR.SE,
-                              MSSAU ? &*MSSAU : nullptr, SQ, false, Threshold,
-                              false, PrepareForLTO || PrepareForLTOOption);
+  bool Changed =
+      LoopRotation(&L, &AR.LI, &AR.TTI, &AR.AC, &AR.DT, &AR.SE,
+                   MSSAU ? &*MSSAU : nullptr, SQ, false, Threshold, false,
+                   PrepareForLTO || PrepareForLTOOption, CheckExitCount);
 
   if (!Changed)
     return PreservedAnalyses::all();
@@ -170,7 +193,7 @@ llvm_seahorn::SeaLoopRotatePass::run(llvm::Loop &L, llvm::LoopAnalysisManager &,
                                      llvm::LPMUpdater &) {
   using namespace llvm;
   Function &F = *L.getHeader()->getParent();
-  const DataLayout &DL = F.getParent()->getDataLayout();
+  const DataLayout &DL = F.getDataLayout();
   const SimplifyQuery SQ = getBestSimplifyQuery(AR, DL);
   std::optional<MemorySSAUpdater> MSSAU;
   if (AR.MSSA)

@@ -28,7 +28,7 @@ bool seaSCEVContainsMul(const llvm::SCEV *Expr) {
     return seaSCEVContainsMul(Cast->getOperand());
 
   if (const auto *Nary = dyn_cast<SCEVNAryExpr>(Expr)) {
-    for (const auto *Op : Nary->operands())
+    for (const SCEV *Op : Nary->operands())
       if (seaSCEVContainsMul(Op))
         return true;
 

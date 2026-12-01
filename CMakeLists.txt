@@ -17,9 +17,9 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR )
     "In-source builds are not allowed. Please clean your source tree and try again.")
 endif()
 
-# LLVM 18 ships only as 18.1.x (no 18.0); the LLVMConfigVersion check requires
-# the minor, so request 18.1 rather than 18.
-find_package (LLVM 18.1 REQUIRED CONFIG)
+# LLVM 23 ships as 23.1.x (no 23.0); the LLVMConfigVersion check requires
+# the minor, so request 23.1 rather than 23.
+find_package (LLVM 23.1 REQUIRED CONFIG)
 
 message(STATUS "Found LLVM ${LLVM_PACKAGE_VERSION}")
 message(STATUS "Using LLVMConfig.cmake in: ${LLVM_DIR}")
@@ -36,7 +36,8 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${LLVM_LDFLAGS}")
 
 include_directories(${LLVM_INCLUDE_DIRS})
 link_directories(${LLVM_LIBRARY_DIRS})
-add_definitions(${LLVM_DEFINITIONS})
+separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND ${LLVM_DEFINITIONS})
+add_definitions(${LLVM_DEFINITIONS_LIST})
 
 if (NOT LLVM_BUILD_TYPE STREQUAL CMAKE_BUILD_TYPE)
   message(WARNING
