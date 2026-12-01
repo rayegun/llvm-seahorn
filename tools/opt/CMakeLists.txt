@@ -16,14 +16,17 @@ set(LLVM_LINK_COMPONENTS
   Coroutines
   IPO
   IRReader
+  IRPrinter
   InstCombine
   Instrumentation
   MC
   ObjCARCOpts
+  Plugins
   Remarks
   ScalarOpts
   Support
   Target
+  TargetParser
   TransformUtils
   Vectorize
   Passes

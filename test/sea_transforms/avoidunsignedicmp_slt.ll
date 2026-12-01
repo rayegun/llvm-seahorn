@@ -22,4 +22,4 @@ define i1 @sicmp_to_uicmp(i32 %x, i32 %y) {
 ; CHECK-NOT: icmp ult
 ;
 ; non-vacuity: stock instcombine flips the signed compare to unsigned
-; STOCK: icmp ult i32
+; STOCK: icmp samesign ult i32
