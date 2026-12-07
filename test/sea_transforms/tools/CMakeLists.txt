@@ -15,7 +15,7 @@ set(LLVM_LINK_COMPONENTS
 add_llvm_executable(sea_loop_extract_driver
   sea_loop_extract_driver.cpp
 
-  DISABLE_LLVM_LINK_LLVM_DYLIB
+
   DEPENDS
   intrinsics_gen
   )

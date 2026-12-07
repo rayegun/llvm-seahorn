@@ -42,7 +42,7 @@ add_llvm_executable(seaopt
   opt.cpp
 
   # linking dynamic llvm library messes library include order
-  DISABLE_LLVM_LINK_LLVM_DYLIB
+
 
   DEPENDS
   intrinsics_gen
@@ -52,6 +52,9 @@ export_executable_symbols_for_plugins(seaopt)
 
 # insert our libraries at the front
 target_link_libraries(seaopt PRIVATE SeaLlvmIpo SeaInstCombine SeaLoops)
+if (LLVM_LINK_LLVM_DYLIB)
+  target_link_libraries(seaopt PRIVATE LLVM)
+endif()
 
 install(TARGETS seaopt RUNTIME DESTINATION bin)
 
